@@ -484,10 +484,10 @@ func (target *Target) CreateDefaultConstraints(ctx context.Context, database *ca
 	return nil
 }
 
-func (target *Target) CopyTable(ctx context.Context, table *catalog.Table, stream func(func([]any) error) error) error {
+func (target *Target) CopyTable(ctx context.Context, table *catalog.Table, stream func(func([]any) error) error) (int64, error) {
 	conn, err := target.pool.Acquire(ctx)
 	if err != nil {
-		return fmt.Errorf("acquire target connection: %w", err)
+		return 0, fmt.Errorf("acquire target connection: %w", err)
 	}
 	defer conn.Release()
 
@@ -499,7 +499,7 @@ func (target *Target) CopyTable(ctx context.Context, table *catalog.Table, strea
 	copyCtx, cancelCopy := context.WithCancel(ctx)
 	copySource := newStreamCopySource(copyCtx, stream)
 
-	_, err = conn.Conn().CopyFrom(
+	copied, err := conn.Conn().CopyFrom(
 		copyCtx,
 		pgx.Identifier{table.Schema, table.Name},
 		columnNames,
@@ -507,13 +507,12 @@ func (target *Target) CopyTable(ctx context.Context, table *catalog.Table, strea
 	)
 	cancelCopy()
 	if err != nil {
-		return fmt.Errorf("copy %s.%s: %w", table.Schema, table.Name, err)
+		return 0, fmt.Errorf("copy %s.%s: %w", table.Schema, table.Name, err)
 	}
 	if err := copySource.Err(); err != nil {
-		return fmt.Errorf("copy %s.%s: %w", table.Schema, table.Name, err)
+		return 0, fmt.Errorf("copy %s.%s: %w", table.Schema, table.Name, err)
 	}
-
-	return nil
+	return copied, nil
 }
 
 type streamCopySource struct {

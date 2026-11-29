@@ -204,7 +204,7 @@ func (source *Source) Introspect(ctx context.Context, filters catalog.Filters) (
 	schemas := make(map[string]*catalog.Schema)
 	tables := make(map[[2]string]*catalog.Table)
 
-	if err := source.loadTables(ctx, filters, schemas, tables); err != nil {
+	if err := source.loadTables(ctx, filters, schemas, tables, &database.SkippedObjects); err != nil {
 		return nil, err
 	}
 	if err := source.loadColumns(ctx, tables); err != nil {
@@ -231,7 +231,7 @@ func (source *Source) Introspect(ctx context.Context, filters catalog.Filters) (
 	if err := source.loadCheckConstraints(ctx, tables); err != nil {
 		return nil, err
 	}
-	if err := source.loadViews(ctx, filters, schemas); err != nil {
+	if err := source.loadViews(ctx, filters, schemas, &database.SkippedObjects); err != nil {
 		return nil, err
 	}
 
@@ -291,7 +291,7 @@ func (source *Source) StreamTable(ctx context.Context, table *catalog.Table, han
 	return nil
 }
 
-func (source *Source) loadTables(ctx context.Context, filters catalog.Filters, schemas map[string]*catalog.Schema, tables map[[2]string]*catalog.Table) error {
+func (source *Source) loadTables(ctx context.Context, filters catalog.Filters, schemas map[string]*catalog.Schema, tables map[[2]string]*catalog.Table, skipped *[]string) error {
 	rows, err := source.db.QueryContext(ctx, tablesQuery)
 	if err != nil {
 		return fmt.Errorf("query tables: %w", err)
@@ -307,6 +307,7 @@ func (source *Source) loadTables(ctx context.Context, filters catalog.Filters, s
 			return fmt.Errorf("scan table metadata: %w", err)
 		}
 		if !filters.MatchesTable(schemaName, tableName) {
+			*skipped = append(*skipped, "table "+schemaName+"."+tableName)
 			continue
 		}
 		schema := schemas[schemaName]
@@ -402,7 +403,7 @@ func (source *Source) loadPrimaryKeys(ctx context.Context, tables map[[2]string]
 	return rows.Err()
 }
 
-func (source *Source) loadViews(ctx context.Context, filters catalog.Filters, schemas map[string]*catalog.Schema) error {
+func (source *Source) loadViews(ctx context.Context, filters catalog.Filters, schemas map[string]*catalog.Schema, skipped *[]string) error {
 	rows, err := source.db.QueryContext(ctx, viewsQuery)
 	if err != nil {
 		return fmt.Errorf("query views: %w", err)
@@ -419,6 +420,7 @@ func (source *Source) loadViews(ctx context.Context, filters catalog.Filters, sc
 			return fmt.Errorf("scan view metadata: %w", err)
 		}
 		if !filters.MatchesView(schemaName, viewName) {
+			*skipped = append(*skipped, "view "+schemaName+"."+viewName)
 			continue
 		}
 		schema := schemas[schemaName]

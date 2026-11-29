@@ -8,7 +8,8 @@ import (
 )
 
 type Database struct {
-	Schemas []*Schema
+	SkippedObjects []string
+	Schemas        []*Schema
 }
 
 type Filters struct {

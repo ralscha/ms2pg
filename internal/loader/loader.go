@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"ms2pg/internal/catalog"
 	"ms2pg/internal/mapping"
@@ -88,11 +89,15 @@ func (runner Runner) Run(ctx context.Context) error {
 		for _, schema := range database.SortedSchemas() {
 			for _, table := range schema.SortedTables() {
 				logger.Info("copying table", "schema", table.Schema, "table", table.Name)
-				if err := target.CopyTable(ctx, table, func(handleRow func([]any) error) error {
+				started := time.Now()
+				rows, err := target.CopyTable(ctx, table, func(handleRow func([]any) error) error {
 					return source.StreamTable(ctx, table, handleRow)
-				}); err != nil {
+				})
+				if err != nil {
 					return err
 				}
+				elapsed := time.Since(started)
+				logger.Info("table copied", "schema", table.Schema, "table", table.Name, "rows", rows, "elapsed", elapsed, "rows_per_second", float64(rows)/max(elapsed.Seconds(), 1e-9))
 			}
 		}
 
@@ -144,7 +149,8 @@ func (runner Runner) Run(ctx context.Context) error {
 		pendingViews = retryViews
 	}
 
-	logger.Info("migration completed")
+	slices.Sort(database.SkippedObjects)
+	logger.Info("migration completed", "skipped_objects", database.SkippedObjects)
 	return nil
 }
 
@@ -177,6 +183,9 @@ func filterForeignKeys(database *catalog.Database) {
 		for _, table := range schema.Tables {
 			table.ForeignKeys = slices.DeleteFunc(table.ForeignKeys, func(fk *catalog.ForeignKey) bool {
 				_, included := tableSet[[2]string{fk.ReferencedSchema, fk.ReferencedTable}]
+				if !included {
+					database.SkippedObjects = append(database.SkippedObjects, "foreign key "+table.Schema+"."+table.Name+"."+fk.Name)
+				}
 				return !included
 			})
 		}
